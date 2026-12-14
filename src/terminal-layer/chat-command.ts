@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { AGENT_MODULES } from "../agent-modules.js";
-import { createAgentRegistry } from "../bridge/agent-registry.js";
+import { createAgentRegistry, describeDetectedAgents } from "../bridge/agent-registry.js";
 import { HUMAN_NAME, loadBridgeConfig } from "../bridge/bridge-config.js";
 import { EventLogService } from "../bridge/event-log-service.js";
 import { TerminalApprovalPrompter } from "./terminal-approval-prompter.js";
@@ -27,9 +27,7 @@ export async function runChatCommand(): Promise<void> {
     targetRepositoryPath: config.targetRepositoryPath,
     humanApprovalChannel: "terminal",
   });
-  for (const { agentName, reason } of agentRegistry.unavailableAgents) {
-    console.warn(`Agent @${agentName} unavailable: ${reason}`);
-  }
+  console.log(`Detected agent CLIs:\n${describeDetectedAgents(agentRegistry).join("\n")}`);
   if (agentRegistry.adapters.size === 0) {
     throw new Error("No agent is available. See the messages above.");
   }

@@ -35,7 +35,7 @@ interface ThreadSession {
   workingDirectory: string;
 }
 
-// Its thread is not the one shown in the IDE. Approval requests that Codex sends
+// Its thread is its own, separate from any other Codex session. Approval requests that Codex sends
 // during a turn go to the prompt. Requests outside a turn are declined.
 export class CodexCliAdapter implements AgentAdapter {
   private session: ThreadSession | undefined;

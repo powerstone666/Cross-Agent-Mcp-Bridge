@@ -20,7 +20,14 @@ test("one agent failing to start does not stop the others", () => {
   });
   assert.deepEqual([...registry.adapters.keys()], ["works"]);
   assert.deepEqual(registry.unavailableAgents, [{ agentName: "broken", reason: "not installed" }]);
-  assert.deepEqual(registry.agentInfos, [{ agentName: "works", displayName: "WORKS", role: "coordinator", coordinator: null }]);
+  assert.deepEqual(registry.agentInfos, [{ agentName: "works", displayName: "WORKS", role: "coordinator", coordinator: null, binaryPath: "/fake/bin" }]);
+});
+
+test("an agent whose CLI is not found is unavailable and gets no adapter", () => {
+  const missing = { ...createFakeAgentModule({ agentName: "absent", adapter: createReplyingAdapter("x") }), detectBinary: () => null };
+  const registry = createAgentRegistry({ ...baseInput, modules: [missing] });
+  assert.equal(registry.adapters.size, 0);
+  assert.deepEqual(registry.unavailableAgents, [{ agentName: "absent", reason: "ABSENT CLI not found. install it" }]);
 });
 
 test("one coordinator owns the worker relationship and can be configured", () => {

@@ -28,7 +28,7 @@ export interface DashboardServerOptions {
   port?: number;
 }
 
-// Serves the dashboard and pushes room/approval updates without replacing agent IDE chats.
+// Serves the dashboard and pushes room/approval updates without interrupting agent terminal sessions.
 export class DashboardServer {
   private readonly server = createServer((request, response) => {
     void this.handle(request, response).catch((error: unknown) => {
@@ -343,7 +343,7 @@ export class DashboardServer {
   private async requireRoomId(): Promise<string> {
     const rooms = await this.options.roomManager.listRooms();
     const room = rooms.find((candidate) => candidate.roomId === this.options.roomId) ?? rooms[0];
-    if (!room) throw new Error(`No room exists yet. Use get_room_setup, then create_room. Suggested path: ${this.options.roomManager.roomDirectoryPath(this.options.roomId)}`);
+    if (!room) throw new Error(`No room exists yet. Call create_room. Suggested path: ${this.options.roomManager.roomDirectoryPath(this.options.roomId)}`);
     return room.roomId;
   }
 
@@ -392,7 +392,7 @@ export interface RuleSummary {
 async function discoverSkillsAndRules(targetRepositoryPath: string): Promise<{ skills: SkillSummary[]; rules: RuleSummary[] }> {
   const skills: SkillSummary[] = [
     { id: "relay-send", name: "relay-send", description: "Send message or delegate task to another agent via MCP", category: "Relay Core" },
-    { id: "relay-setup", name: "relay-setup", description: "Configure VS Code settings and register MCP server", category: "Relay Core" },
+    { id: "relay-setup", name: "relay-setup", description: "Register the MCP server with each agent CLI", category: "Relay Core" },
     { id: "imran-playbook", name: "imran-playbook", description: "Imran's engineering playbook & senior developer rules", category: "Playbook" },
     { id: "vercel-react-best-practices", name: "vercel-react-best-practices", description: "Vercel React & Next.js performance optimization", category: "Engineering" },
     { id: "next-best-practices", name: "next-best-practices", description: "Next.js structure, routing, server actions", category: "Engineering" },

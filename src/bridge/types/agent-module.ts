@@ -1,32 +1,27 @@
-// The plug-in description of one agent: its name, how to build its adapter, its VS Code setting.
+// The plug-in description of one agent: its name, how to find its CLI, how to build its adapter.
 // Never implement an AgentModule in generic code. Only an agent's own folder does that.
 
 import type { AgentAdapter } from "./agent-adapter.js";
 
-// Approval route: terminal prompt, provider UI, or relay-handled automatic decisions.
-export type HumanApprovalChannel = "terminal" | "agent-ui" | "automatic";
+// Approval route: a terminal prompt, or relay-handled automatic decisions.
+export type HumanApprovalChannel = "terminal" | "automatic";
 
 export interface CreateAgentAdapterInput {
   environment: NodeJS.ProcessEnv;
   targetRepositoryPath: string;
   humanApprovalChannel: HumanApprovalChannel;
+  // The CLI program found by `detectBinary`.
+  binaryPath: string;
 }
 
-// One VS Code setting an agent needs so its IDE runs through the relay.
-// The settings script adds this key only and never changes others.
-export interface VscodeSettingRequirement {
-  key: string;
-  value: string;
-}
-
-// `createAdapter` may throw: the registry then reports the agent as unavailable.
-// `describeVscodeSetting` returns null when the agent needs no VS Code setting.
+// `detectBinary` only reads the disk and returns null when the CLI is not installed. The registry
+// calls it at startup, so only installed agents get an adapter. `createAdapter` may still throw.
 export interface AgentModule {
   // The name users type after "@", lowercase.
   agentName: string;
   displayName: string;
+  // Shown when the CLI is not found, for example "npm install -g @google/gemini-cli".
+  installHint: string;
+  detectBinary(environment: NodeJS.ProcessEnv): string | null;
   createAdapter(input: CreateAgentAdapterInput): AgentAdapter;
-  describeVscodeSetting(input: {
-    relayRootPath: string;
-  }): VscodeSettingRequirement | null;
 }

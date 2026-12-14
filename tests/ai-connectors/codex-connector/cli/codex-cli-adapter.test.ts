@@ -10,7 +10,9 @@ import type {
 import { CodexCliAdapter } from "../../../../src/ai-connectors/codex-connector/cli/codex-cli-adapter.js";
 
 // The fake server is a plain script run with the current Node, so no real Codex is needed.
-const FAKE_SERVER_PATH = new URL("../../../fixtures/fake-codex-app-server.mjs", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+
+const FAKE_SERVER_PATH = fileURLToPath(new URL("../../../fixtures/fake-codex-app-server.mjs", import.meta.url));
 
 function createAdapter(options: { approvalPolicy?: string | null; sandboxMode?: string | null; environment?: NodeJS.ProcessEnv } = {}) {
   return new CodexCliAdapter({

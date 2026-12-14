@@ -15,12 +15,13 @@ export function createFakeAgentModule({
   return {
     agentName,
     displayName: agentName.toUpperCase(),
+    installHint: "install it",
+    detectBinary: () => "/fake/bin",
     createAdapter() {
       if (failureMessage !== undefined) throw new Error(failureMessage);
       if (!adapter) throw new Error("fake module needs an adapter");
       return adapter;
     },
-    describeVscodeSetting: () => null,
   };
 }
 

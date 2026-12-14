@@ -13,6 +13,8 @@ export interface AgentInfo {
   displayName: string;
   role: "coordinator" | "worker";
   coordinator: string | null;
+  // The CLI program the relay detected and drives for this agent.
+  binaryPath: string;
 }
 
 // One agent that could not start, with the error message that says why.
@@ -36,7 +38,7 @@ interface CreateAgentRegistryInput {
   humanApprovalChannel: HumanApprovalChannel;
 }
 
-// Builds one adapter per module. A module that fails goes into `unavailableAgents` instead
+// Detects each agent's CLI and builds one adapter per installed one. A module that fails goes into `unavailableAgents` instead
 // of throwing, so one broken agent cannot block the healthy ones.
 export function createAgentRegistry({
   modules,
@@ -50,11 +52,19 @@ export function createAgentRegistry({
 
   for (const module of modules) {
     try {
+      const binaryPath = module.detectBinary(environment);
+      if (binaryPath === null) {
+        unavailableAgents.push({
+          agentName: module.agentName,
+          reason: `${module.displayName} CLI not found. ${module.installHint}`,
+        });
+        continue;
+      }
       adapters.set(
         module.agentName,
-        module.createAdapter({ environment, targetRepositoryPath, humanApprovalChannel }),
+        module.createAdapter({ environment, targetRepositoryPath, humanApprovalChannel, binaryPath }),
       );
-      agentInfos.push({ agentName: module.agentName, displayName: module.displayName, role: "worker", coordinator: null });
+      agentInfos.push({ agentName: module.agentName, displayName: module.displayName, role: "worker", coordinator: null, binaryPath });
     } catch (error) {
       unavailableAgents.push({
         agentName: module.agentName,
@@ -82,4 +92,12 @@ export function createAgentRegistry({
       for (const adapter of adapters.values()) adapter.close();
     },
   };
+}
+
+// One line per agent for the startup log: which CLIs were detected and driven, which were not.
+export function describeDetectedAgents(registry: Pick<AgentRegistry, "agentInfos" | "unavailableAgents">): string[] {
+  return [
+    ...registry.agentInfos.map((info) => `  @${info.agentName} (${info.role}) -> ${info.binaryPath}`),
+    ...registry.unavailableAgents.map((agent) => `  @${agent.agentName} unavailable: ${agent.reason}`),
+  ];
 }

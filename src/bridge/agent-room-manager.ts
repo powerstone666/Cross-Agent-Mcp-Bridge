@@ -1,3 +1,4 @@
+import { describeConflict, findFileHolder } from "./file-guard.js";
 import { appendFile, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
@@ -28,6 +29,8 @@ export interface RoomTask {
   assignedTo: string | null;
   files: string[];
   workingSessionId: string | null;
+  // ISO time of the last status change or update. Used to flag stale in-progress tasks.
+  updatedAt: string | null;
 }
 
 export type RoomActivityType =
@@ -233,6 +236,7 @@ export class AgentRoomManager {
         assignedTo: readTaskAssignee(content),
         files: readTaskFiles(content),
         workingSessionId: readTaskSession(content),
+        updatedAt: readTaskUpdated(content),
       } satisfies RoomTask;
     }));
   }
@@ -245,10 +249,12 @@ export class AgentRoomManager {
     const files = normalizeFileList(options.files ?? []);
     const content = [`# Task: ${taskId}`, "", `- Status: open`, `- Assigned to: ${assignedTo || "unassigned"}`, `- Files: ${files.length ? files.join(", ") : "none"}`, `- Working session: none`, `- Created: ${timestamp}`, `- Updated: ${timestamp}`, "", "## Description", "", task.trim(), ""].join("\n");
     await this.enqueue(async () => {
+      // Checked inside the write queue, so two agents creating tasks at once cannot both win a file.
+      assertNoFileConflict(files, await this.listRoomTasks(roomId), taskId);
       await writeAtomically(join(paths.tasksDirectoryPath, `${taskId}.md`), content);
       await rebuildTaskIndex(paths);
     });
-    const result = { taskId, path: join(paths.tasksDirectoryPath, `${taskId}.md`), content, status: "open" as const, assignedTo: assignedTo || null, files, workingSessionId: null };
+    const result = { taskId, path: join(paths.tasksDirectoryPath, `${taskId}.md`), content, status: "open" as const, assignedTo: assignedTo || null, files, workingSessionId: null, updatedAt: timestamp };
     await this.publishActivity({ roomId: this.normalizeRoomReference(roomId), type: "room.task.created", actor: this.participantId, summary: `Created task ${taskId}${assignedTo ? ` for ${assignedTo}` : ""}.`, resourcePath: result.path });
     return result;
   }
@@ -261,11 +267,11 @@ export class AgentRoomManager {
     let content = "";
     await this.enqueue(async () => {
       const previous = await readFile(path, "utf8");
-      content = `${previous.trimEnd()}\n\n## Update ${timestamp}\n\n${update.trim()}\n`;
+      content = `${replaceTaskField(previous, "Updated", timestamp).trimEnd()}\n\n## Update ${timestamp}\n\n${update.trim()}\n`;
       await writeAtomically(path, content);
       await rebuildTaskIndex(paths);
     });
-    const result = { taskId: id, path, content, status: readTaskStatus(content), assignedTo: readTaskAssignee(content), files: readTaskFiles(content), workingSessionId: readTaskSession(content) };
+    const result = { taskId: id, path, content, status: readTaskStatus(content), assignedTo: readTaskAssignee(content), files: readTaskFiles(content), workingSessionId: readTaskSession(content), updatedAt: readTaskUpdated(content) };
     await this.publishActivity({ roomId: this.normalizeRoomReference(roomId), type: "room.task.updated", actor: this.participantId, summary: `Updated task ${id}.`, resourcePath: path });
     return result;
   }
@@ -279,11 +285,13 @@ export class AgentRoomManager {
     let content = "";
     await this.enqueue(async () => {
       const previous = await readFile(path, "utf8");
+      // Reopening a finished task takes its files back, so check them again.
+      if (readTaskStatus(previous) === "done" && status !== "done") assertNoFileConflict(readTaskFiles(previous), await this.listRoomTasks(roomId), id);
       content = replaceTaskField(replaceTaskField(replaceTaskField(previous, "Status", status), "Updated", timestamp), "Working session", status === "in_progress" ? this.options.sessionId : "none");
       await writeAtomically(path, content);
       await rebuildTaskIndex(paths);
     });
-    const result = { taskId: id, path, content, status, assignedTo: readTaskAssignee(content), files: readTaskFiles(content), workingSessionId: readTaskSession(content) };
+    const result = { taskId: id, path, content, status, assignedTo: readTaskAssignee(content), files: readTaskFiles(content), workingSessionId: readTaskSession(content), updatedAt: readTaskUpdated(content) };
     await this.publishActivity({ roomId: this.normalizeRoomReference(roomId), type: "room.task.updated", actor: this.participantId, summary: `Marked task ${id} ${status.replace("_", " ")}.`, resourcePath: path });
     return result;
   }
@@ -321,7 +329,7 @@ export class AgentRoomManager {
       await writeAtomically(path, content);
       await rebuildTaskIndex(paths);
     });
-    const result = { taskId: id, path, content, status: readTaskStatus(content), assignedTo: participant, files: readTaskFiles(content), workingSessionId: readTaskSession(content) };
+    const result = { taskId: id, path, content, status: readTaskStatus(content), assignedTo: participant, files: readTaskFiles(content), workingSessionId: readTaskSession(content), updatedAt: readTaskUpdated(content) };
     await this.publishActivity({ roomId: this.normalizeRoomReference(roomId), type: "room.task.updated", actor: this.participantId, summary: `Assigned task ${id} to ${participant}.`, resourcePath: path });
     return result;
   }
@@ -558,8 +566,17 @@ function normalizeParticipant(value: string): string {
   return participant;
 }
 
+function assertNoFileConflict(files: string[], tasks: RoomTask[], ownTaskId: string): void {
+  const holder = findFileHolder(files, tasks, { ownTaskId });
+  if (holder) throw new Error(describeConflict(holder));
+}
+
+function readTaskUpdated(content: string): string | null {
+  return content.match(/^- Updated:\s*(.+)$/im)?.[1]?.trim() ?? null;
+}
+
 function normalizeFileList(files: string[]): string[] {
-  return [...new Set(files.map((file) => file.trim().replaceAll("\\", "/")).filter(Boolean).map((file) => {
+  return [...new Set(files.map((file) => file.trim().replaceAll("\\", "/").replace(/^(\.\/)+/, "")).filter(Boolean).map((file) => {
     if (file.startsWith("/") || file.split("/").some((segment) => segment === ".." || segment === "")) {
       throw new Error(`Task file path must be a repository-relative path: ${file}`);
     }

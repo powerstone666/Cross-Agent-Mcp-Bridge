@@ -9,8 +9,6 @@ import type { CoordinationService } from "../bridge/coordination-service.js";
 import { registerAgentTools } from "./tools/agent-tools.js";
 import { registerInviteTools } from "./tools/invite-tools.js";
 import { registerRoomTools } from "./tools/room-tools.js";
-import { registerSkillTools } from "./tools/skill-tools.js";
-import { registerCoordinationTools } from "./tools/coordination-tools.js";
 
 export interface McpServerOptions {
   bridgeService: BridgeService;
@@ -28,7 +26,6 @@ export class McpServerService {
 
   constructor(options: McpServerOptions) {
     registerAgentTools(this.server, options);
-    registerSkillTools(this.server);
     this.roomManager = options.roomManager;
     if (options.roomManager) {
       registerRoomTools(
@@ -51,7 +48,6 @@ export class McpServerService {
         void this.server.server.sendResourceUpdated({ uri: eventsUri }).catch(() => undefined);
       });
     }
-    if (options.coordinationService) registerCoordinationTools(this.server, options.coordinationService);
   }
 
   async close(): Promise<void> {

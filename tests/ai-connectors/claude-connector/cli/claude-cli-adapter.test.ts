@@ -6,7 +6,9 @@ import type { AgentEvent, ApprovalDecision, ApprovalRequest } from "../../../../
 import { ClaudeCliAdapter } from "../../../../src/ai-connectors/claude-connector/cli/claude-cli-adapter.js";
 import { CLAUDE_CLI_ARGUMENTS } from "../../../../src/ai-connectors/claude-connector/claude-config.js";
 
-const FAKE_CLAUDE_PATH = new URL("../../../fixtures/fake-claude-cli.mjs", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+
+const FAKE_CLAUDE_PATH = fileURLToPath(new URL("../../../fixtures/fake-claude-cli.mjs", import.meta.url));
 
 function createAdapter() {
   return new ClaudeCliAdapter({

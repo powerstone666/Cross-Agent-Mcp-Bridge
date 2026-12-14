@@ -1,6 +1,6 @@
 # Cross-Agent-Mcp-Bridge setup
 
-Use this guide to run one shared Cross-Agent-Mcp-Bridge MCP server and connect Codex, Claude Code, GitHub Copilot in VS Code, and Gemini CLI. The MCP tools and room workflows are documented in [`skills/tools.md`](skills/tools.md) and [`skills/rooms.md`](skills/rooms.md).
+Use this guide to run one shared Cross-Agent-Mcp-Bridge MCP server and connect Codex, Claude Code, and Gemini CLI. The 12 MCP tools and the room workflow are summarized in the README (Tools section).
 
 ## 1. Start the shared MCP server
 
@@ -21,7 +21,7 @@ The live dashboard is at `http://127.0.0.1:8000`.
 
 Start one server for the local agents. Each client connects to that HTTP endpoint; do not start one stdio server process per client. If the endpoint is already active, use that server rather than starting a duplicate.
 
-The server working directory is where relay logs, connectors, and the dashboard are initialized. It does not decide where an agent room is created. The agent supplies an absolute repository path to `get_room_setup` and `create_room`; room files are written in that repository.
+The server working directory is where relay logs, connectors, and the dashboard are initialized. It does not decide where an agent room is created. The agent supplies an absolute repository path to `create_room`; room files are written in that repository.
 
 ## 2. Add the MCP endpoint to each client
 
@@ -53,27 +53,6 @@ User-level MCP settings are stored in `~/.claude.json`. Merge this object into t
 
 If `mcpServers` already exists, add only the `cross-agent-mcp-bridge` property inside it.
 
-### GitHub Copilot in VS Code
-
-Use the user-level MCP file, not a repository's `.vscode/mcp.json`:
-
-- macOS: `~/Library/Application Support/Code/User/mcp.json`
-- Linux: `~/.config/Code/User/mcp.json`
-- Windows: `%APPDATA%\Code\User\mcp.json`
-
-Merge this property into the existing top-level `servers` object:
-
-```json
-{
-  "servers": {
-    "cross-agent-mcp-bridge": {
-      "type": "http",
-      "url": "http://127.0.0.1:38765/mcp"
-    }
-  }
-}
-```
-
 ### Gemini CLI
 
 File: `~/.gemini/settings.json`
@@ -94,44 +73,29 @@ If this file or the `mcpServers` object already exists, merge the server entry w
 
 Restart or reload each client after updating its user settings. Approve or trust the server if the client asks. In Codex, run `codex mcp list` to confirm `cross-agent-mcp-bridge` appears. In the other clients, confirm their MCP tool list includes `send_to_agent`, `list_agents`, `relay_status`, and the room tools.
 
-Call `relay_status` to inspect the relay and connector states. A client being connected to the MCP server means its MCP tools are available; an agent being available to receive `send_to_agent` requests depends on that agent's own connector being online.
+Call `relay_status` to inspect the relay and connector states. A client being connected to the MCP server means its MCP tools are available; an agent being available to receive `send_to_agent` requests depends on that agent's CLI being detected and online.
 
-## 4. Configure VS Code agent adapters
+## 4. Check which agent CLIs the relay finds
 
-MCP entries make room and relay tools available to a client. VS Code adapter settings provide IDE fallback routes when a CLI connector is unavailable. Preview the adapter changes from the project root:
-
-```bash
-npx tsx configure-vscode-settings.ts
-```
-
-If the preview is correct, apply it:
+Each agent runs only through its own CLI. At startup the relay detects each CLI: first the `RELAY_<AGENT>_BINARY` override (`RELAY_CODEX_BINARY`, `RELAY_CLAUDE_BINARY`, `RELAY_GEMINI_BINARY`), then `PATH`, then `~/.npm-global/bin`, `~/.local/bin`, `~/.claude/local`, `~/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Only detected agents are driven; missing ones are listed as unavailable with an install hint. Check from the project root:
 
 ```bash
-npx tsx configure-vscode-settings.ts --apply
+npm run agents
 ```
 
-The script adds only settings declared by the available agent connectors, preserves other VS Code settings, and saves a backup before writing. Restart VS Code after applying. To configure one adapter, use `--agent codex`, `--agent claude`, `--agent copilot`, or `--agent gemini` with `--apply`.
+It prints each CLI as found (with its path) or missing. Install and sign in to any missing CLI, or set its `RELAY_<AGENT>_BINARY`, then restart `npm run mcp`.
 
-### Connector-specific setup and status
+`list_agents` and `relay_status` show which agents loaded, each agent's detected `binaryPath`, and live state. The direct `send_to_agent` tool needs the destination agent to be available.
 
-The direct `send_to_agent` tool needs the destination connector to be available. Use `list_agents` to see which adapters loaded and `relay_status` to inspect their live state.
-
-| Agent | VS Code setup | Status and notes |
-|---|---|---|
-| Codex | The script sets `chatgpt.cliExecutable` to the relay wrapper. Install the Codex VS Code extension. Fully quit and reopen VS Code after applying; Reload Window may leave the existing Codex server running. | MCP prefers the Codex CLI when its binary is available, then falls back to the IDE wrapper. Optional overrides: `RELAY_CODEX_MODE`, `RELAY_CODEX_BINARY`, `RELAY_CODEX_IDE_SOCKET_DIRECTORY`. |
-| Claude Code | The script sets `claudeCode.claudeProcessWrapper` for direct IDE/terminal relay use. Install the Claude CLI for relay-handled approvals; the VS Code Agent Host Claude provider is the fallback. | MCP prefers the Claude CLI when available. Optional overrides: `RELAY_CLAUDE_MODE`, `RELAY_CLAUDE_BINARY`, `RELAY_CLAUDE_IDE_SOCKET_DIRECTORY`. |
-| GitHub Copilot | No VS Code setting is added. Keep VS Code open with the Agent Host available. | `relay_status` reports `hostRunning`. If multiple VS Code windows are active, set `RELAY_COPILOT_SESSION_ID` to choose the session. `RELAY_COPILOT_ENDPOINT_DIRECTORY` can override where the relay discovers VS Code's host. MCP creates a Copilot session in the requested workspace when none exists. |
-| Gemini | No VS Code setting is added. Install and sign in to Gemini CLI, or keep an Antigravity window open; both routes answer approvals through the relay. | MCP prefers Gemini CLI when available. Optional overrides: `RELAY_GEMINI_BINARY`, `RELAY_GEMINI_ACP_FLAG`, `RELAY_GEMINI_IDE_TIMEOUT_MS`. |
-
-The relay queues messages and accepts its own action approval requests automatically. Set `requireHumanApproval: true` on `send_to_agent` when you want dashboard review, or prefix a terminal message with `/review `. MCP prefers CLI connectors for Codex, Claude, and Gemini so the relay can handle approvals. Copilot and IDE fallbacks may still show provider-controlled prompts that the relay cannot answer. Set `RELAY_COORDINATOR_AGENT` to choose the room coordinator; the first available agent is the default.
+The relay queues messages and accepts its own action approval requests automatically. Set `requireHumanApproval: true` on `send_to_agent` when you want dashboard review, or prefix a terminal message with `/review `. Set `RELAY_COORDINATOR_AGENT` to choose the room coordinator; the first detected agent is the default. Other optional overrides: `RELAY_GEMINI_ACP_FLAG`, `RELAY_GEMINI_APPROVAL_MODE`, `RELAY_CODEX_APPROVAL_POLICY`, `RELAY_CODEX_SANDBOX`.
 
 ## 5. Create or join a room in the agent's repository
 
 Rooms are created only when an agent calls the room tools; starting the MCP server does not create a room. From the target project, provide its absolute path:
 
-1. Call `get_room_setup` with `{ "targetRepositoryPath": "/absolute/path/to/project" }`.
-2. Join an appropriate existing room if one is listed. If there is no room, call `create_room` with a room name and the same `targetRepositoryPath`.
-3. Call `join_room` using the returned room ID, then `get_room_onboarding` to read the room instructions, shared knowledge, decisions, and assigned tasks.
+1. Call `create_room` with a room name, `targetRepositoryPath` (for example `/absolute/path/to/project`) and optionally `participantId`.
+2. Call `invite_to_room` to wake another agent (optional `task`). The invited agent calls `get_room_context` to read `ROOM.md`, the task index and recent messages.
+3. Track work with `create_task`, `update_task`, `set_task_status`, `list_room_tasks`, and talk with `send_room_message`.
 
 Room files live under:
 
@@ -139,4 +103,4 @@ Room files live under:
 <targetRepositoryPath>/.agent-room/rooms/<room-name>/
 ```
 
-See `skills/rooms.md` for room, task, knowledge, decision, message, event, file-claim, and worktree workflows. See `skills/tools.md` for direct agent messaging.
+See the README Tools and Rooms sections for the full tool list and quick usage.

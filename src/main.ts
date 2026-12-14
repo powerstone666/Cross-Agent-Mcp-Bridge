@@ -3,13 +3,15 @@
 
 import { runChatCommand } from "./terminal-layer/chat-command.js";
 import { runMcpCommand } from "./mcp-layer/mcp-command.js";
-import { runInitCommand } from "./init-command.js";
+import { runCheckCommand } from "./terminal-layer/check-command.js";
+import { runAgentsCommand } from "./terminal-layer/agents-command.js";
 
 // Command name to the function that runs it. Add new top-level commands here.
 const COMMANDS: Readonly<Record<string, () => Promise<void>>> = {
   chat: runChatCommand,
   mcp: runMcpCommand,
-  init: () => runInitCommand(process.argv.slice(3)),
+  agents: runAgentsCommand,
+  check: runCheckCommand,
 };
 const DEFAULT_COMMAND = "chat";
 

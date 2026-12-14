@@ -9,7 +9,9 @@ import type {
 } from "../../../../src/bridge/types/agent-adapter.js";
 import { GeminiCliAdapter } from "../../../../src/ai-connectors/gemini-connector/cli/gemini-cli-adapter.js";
 
-const FAKE_AGENT_PATH = new URL("../../../fixtures/fake-gemini-acp.mjs", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+
+const FAKE_AGENT_PATH = fileURLToPath(new URL("../../../fixtures/fake-gemini-acp.mjs", import.meta.url));
 const DEFAULT_ARGUMENTS = ["--experimental-acp"];
 
 function createAdapter(commandArguments = DEFAULT_ARGUMENTS) {

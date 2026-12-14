@@ -42,7 +42,7 @@ async function withClient(run: (client: Client, directory: string) => Promise<vo
     ],
     environment: {},
     targetRepositoryPath: directory,
-    humanApprovalChannel: "agent-ui",
+    humanApprovalChannel: "terminal",
   });
   // The test has no dashboard, so its approval callback declines explicitly.
   const bridgeService = new BridgeService({
@@ -76,76 +76,40 @@ function textOf(result: unknown): string {
   return content.map((part) => part.text).join("");
 }
 
-test("exposes agent-neutral tools", async () => {
+test("exposes only the light tool set", async () => {
   await withClient(async (client) => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), ["assign_task", "create_room", "create_task", "get_room_context", "get_room_onboarding", "get_room_setup", "get_skill", "invite_to_room", "join_room", "leave_room", "list_agents", "list_invitable_agents", "list_room_decisions", "list_room_members", "list_room_tasks", "list_rooms", "list_skills", "publish_decision", "publish_knowledge", "relay_status", "search_knowledge", "send_room_message", "send_to_agent", "set_task_status", "update_task"]);
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), ["create_room", "create_task", "get_room_context", "invite_to_room", "join_room", "list_agents", "list_room_tasks", "relay_status", "send_room_message", "send_to_agent", "set_task_status", "update_task"]);
   });
 });
-
-test("serves skill guides to the model", async () => {
-  await withClient(async (client) => {
-    const { skills } = JSON.parse(textOf(await client.callTool({ name: "list_skills", arguments: {} }))) as { skills: Array<{ name: string }> };
-    assert.deepEqual(skills.map((skill) => skill.name), ["guide", "rooms", "tools"]);
-    assert.match(textOf(await client.callTool({ name: "get_skill", arguments: { name: "rooms" } })), /^# Rooms and shared project work/);
-    const missing = await client.callTool({ name: "get_skill", arguments: { name: "../package" } });
-    assert.equal(missing.isError, true);
-    assert.match(textOf(missing), /Available: guide, rooms, tools/);
-  });
-});
-
-test("room setup points agents to explicit creation when no room exists", async () => {
+test("create_room makes an empty room that get_room_context can read", async () => {
   await withClient(async (client, directory) => {
-    const setup = JSON.parse(textOf(await client.callTool({ name: "get_room_setup", arguments: { targetRepositoryPath: directory } }))) as {
-      rooms: unknown[]; roomsDirectoryPath: string; suggestedRoomId: string; suggestedRoomPath: string; nextStep: string;
-    };
-    assert.deepEqual(setup.rooms, []);
-    assert.match(setup.roomsDirectoryPath, /\.agent-room[/\\]rooms$/);
-    assert.equal(setup.suggestedRoomId, "backend");
-    assert.match(setup.suggestedRoomPath, /\.agent-room[/\\]rooms[/\\]backend$/);
-    assert.match(setup.nextStep, /create_room/);
-    const created = JSON.parse(textOf(await client.callTool({ name: "create_room", arguments: { name: setup.suggestedRoomId, targetRepositoryPath: directory } }))) as { path: string; joined: boolean; roomId: string };
-    assert.equal(created.path, setup.suggestedRoomPath);
+    const created = JSON.parse(textOf(await client.callTool({ name: "create_room", arguments: { name: "backend", targetRepositoryPath: directory } }))) as { path: string; joined: boolean; roomId: string };
+    assert.match(created.path, /\.agent-room[/\\]rooms[/\\]backend$/);
     assert.equal(created.joined, false);
-    assert.deepEqual(JSON.parse(textOf(await client.callTool({ name: "list_room_members", arguments: { roomId: created.roomId } }))), []);
     const context = JSON.parse(textOf(await client.callTool({ name: "get_room_context", arguments: { roomId: created.roomId } }))) as { room: string };
     assert.match(context.room, /^- Coordinator: alpha$/m);
   });
 });
-
 test("create_room joins an optional creator and records the normalized coordinator", async () => {
   await withClient(async (client, directory) => {
-    const created = JSON.parse(textOf(await client.callTool({ name: "create_room", arguments: { name: "backend", targetRepositoryPath: directory, participantId: "  Lead Agent  " } }))) as { roomId: string; path: string; joined: boolean };
+    const created = JSON.parse(textOf(await client.callTool({ name: "create_room", arguments: { name: "backend", targetRepositoryPath: directory, participantId: "  Lead Agent  " } }))) as { roomId: string; joined: boolean };
     assert.equal(created.joined, true);
-    const members = JSON.parse(textOf(await client.callTool({ name: "list_room_members", arguments: { roomId: created.roomId } }))) as Array<{ participantId: string; role: string; connectionStatus: string }>;
-    assert.equal(members.length, 1);
-    assert.deepEqual([members[0]?.participantId, members[0]?.role, members[0]?.connectionStatus], ["lead-agent", "coordinator", "connected"]);
-    const onboarding = JSON.parse(textOf(await client.callTool({ name: "get_room_onboarding", arguments: { roomId: created.roomId, participantId: "Lead Agent" } }))) as { room: string; role: string };
-    assert.equal(onboarding.role, "coordinator");
-    assert.match(onboarding.room, /^- Coordinator: lead-agent$/m);
+    const context = JSON.parse(textOf(await client.callTool({ name: "get_room_context", arguments: { roomId: created.roomId } }))) as { room: string };
+    assert.match(context.room, /^- Coordinator: lead-agent$/m);
   });
 });
-
-test("room tools manage shared context, tasks, knowledge, and messages", async () => {
+test("room tools manage tasks and messages", async () => {
   await withClient(async (client, directory) => {
     const created = JSON.parse(textOf(await client.callTool({ name: "create_room", arguments: { name: "Backend", targetRepositoryPath: directory } })));
     assert.match(created.roomId, /^backend$/);
-    const task = JSON.parse(textOf(await client.callTool({ name: "create_task", arguments: { roomId: "backend", task: "Add auth" } })));
+    const task = JSON.parse(textOf(await client.callTool({ name: "create_task", arguments: { roomId: "backend", task: "Add auth", assignedTo: "alpha" } })));
     const listed = JSON.parse(textOf(await client.callTool({ name: "list_room_tasks", arguments: { roomId: "backend" } })));
     assert.equal(listed[0].taskId, task.taskId);
-    await client.callTool({ name: "assign_task", arguments: { roomId: "backend", taskId: task.taskId, assignedTo: "alpha" } });
+    assert.equal(listed[0].assignedTo, "alpha");
     await client.callTool({ name: "set_task_status", arguments: { roomId: "backend", taskId: task.taskId, status: "in_progress" } });
     await client.callTool({ name: "update_task", arguments: { roomId: "backend", taskId: task.taskId, update: "Started" } });
-    await client.callTool({ name: "publish_knowledge", arguments: { roomId: "backend", content: "Use JWT" } });
-    const hits = JSON.parse(textOf(await client.callTool({ name: "search_knowledge", arguments: { roomId: "backend", query: "jwt" } })));
-    assert.equal(hits.length, 1);
-    await client.callTool({ name: "publish_decision", arguments: { roomId: "backend", title: "Auth tokens", content: "Use short-lived JWTs." } });
-    const decisions = JSON.parse(textOf(await client.callTool({ name: "list_room_decisions", arguments: { roomId: "backend" } })));
-    assert.equal(decisions.length, 1);
     await client.callTool({ name: "join_room", arguments: { roomId: "backend", participantId: "alpha" } });
-    const onboarding = JSON.parse(textOf(await client.callTool({ name: "get_room_onboarding", arguments: { roomId: "backend", participantId: "alpha" } })));
-    assert.equal(onboarding.assignedTasks[0].taskId, task.taskId);
-    assert.equal(onboarding.decisions.length, 1);
     await client.callTool({ name: "send_room_message", arguments: { roomId: "backend", message: "hello" } });
     const context = JSON.parse(textOf(await client.callTool({ name: "get_room_context", arguments: { roomId: "backend" } })));
     assert.equal(context.recentMessages.at(-1).message, "hello");
@@ -153,6 +117,28 @@ test("room tools manage shared context, tasks, knowledge, and messages", async (
     const firstContent = resource.contents[0];
     assert.ok(firstContent && "text" in firstContent);
     assert.match(firstContent.text, /room.task.created/);
+  });
+});
+test("create_task refuses files another unfinished task holds, and frees them when done", async () => {
+  await withClient(async (client, directory) => {
+    await client.callTool({ name: "create_room", arguments: { name: "backend", targetRepositoryPath: directory } });
+    const create = (task: string, files: string[]) => client.callTool({ name: "create_task", arguments: { roomId: "backend", task, files, assignedTo: "alpha" } });
+    const first = JSON.parse(textOf(await create("auth", ["src/auth/login.ts"]))) as { taskId: string };
+
+    const sameFile = await create("again", ["./src/auth/login.ts"]);
+    assert.equal(sameFile.isError, true);
+    assert.match(textOf(sameFile), /File conflict: "src\/auth\/login.ts" is already held by task-/);
+    assert.equal((await create("folder", ["src/auth"])).isError, true);
+    assert.equal((await create("other", ["src/billing/pay.ts"])).isError, undefined);
+
+    // Parallel creates on the same file: exactly one wins.
+    const [one, two] = await Promise.all([create("p1", ["src/shared.ts"]), create("p2", ["src/shared.ts"])]);
+    assert.equal([one, two].filter((result) => result.isError).length, 1);
+
+    await client.callTool({ name: "set_task_status", arguments: { roomId: "backend", taskId: first.taskId, status: "done" } });
+    assert.equal((await create("after done", ["src/auth/login.ts"])).isError, undefined);
+    const reopen = await client.callTool({ name: "set_task_status", arguments: { roomId: "backend", taskId: first.taskId, status: "in_progress" } });
+    assert.equal(reopen.isError, true);
   });
 });
 
@@ -245,7 +231,7 @@ test("invite_to_room creates an assigned task before waking the agent", async ()
     const invitation = context.recentMessages.find((message) => message.message.includes("you are invited"))?.message ?? "";
     for (const text of [invitation, invited.reply]) {
       assert.match(text, new RegExp(invited.taskId));
-      for (const tool of ["get_room_onboarding", "set_task_status", "update_task", "publish_knowledge", "publish_decision"]) assert.match(text, new RegExp(tool));
+      for (const tool of ["get_room_context", "set_task_status", "update_task"]) assert.match(text, new RegExp(tool));
       assert.match(text, /in_progress/);
       assert.match(text, /review or done/);
     }
@@ -266,47 +252,3 @@ test("invite_to_room runs the agent in the room's own repository", async () => {
   });
 });
 
-test("list_invitable_agents reports room membership status and invitable flag", async () => {
-  await withClient(async (client, directory) => {
-    await client.callTool({ name: "create_room", arguments: { name: "backend", targetRepositoryPath: directory } });
-
-    // 1. Initial state: neither alpha nor beta has joined
-    const initial = JSON.parse(textOf(await client.callTool({ name: "list_invitable_agents", arguments: { roomId: "backend" } }))) as Array<{
-      agent: string;
-      status: string;
-      invitable: boolean;
-    }>;
-    assert.deepEqual(initial, [
-      { agent: "alpha", status: "not_in_room", invitable: true },
-      { agent: "beta", status: "not_in_room", invitable: true },
-    ]);
-
-    // 2. Alpha joins the room -> in_room and not invitable
-    await client.callTool({ name: "join_room", arguments: { roomId: "backend", participantId: "alpha" } });
-    const afterJoin = JSON.parse(textOf(await client.callTool({ name: "list_invitable_agents", arguments: { roomId: "backend" } }))) as Array<{
-      agent: string;
-      status: string;
-      invitable: boolean;
-    }>;
-    assert.deepEqual(afterJoin, [
-      { agent: "alpha", status: "in_room", invitable: false },
-      { agent: "beta", status: "not_in_room", invitable: true },
-    ]);
-
-    // 3. Alpha leaves the room -> disconnected and invitable
-    await client.callTool({ name: "leave_room", arguments: { roomId: "backend", participantId: "alpha" } });
-    const afterLeave = JSON.parse(textOf(await client.callTool({ name: "list_invitable_agents", arguments: { roomId: "backend" } }))) as Array<{
-      agent: string;
-      status: string;
-      invitable: boolean;
-    }>;
-    assert.deepEqual(afterLeave, [
-      { agent: "alpha", status: "disconnected", invitable: true },
-      { agent: "beta", status: "not_in_room", invitable: true },
-    ]);
-
-    // 4. Unknown room returns error
-    const unknown = await client.callTool({ name: "list_invitable_agents", arguments: { roomId: "non-existent-room" } });
-    assert.equal(unknown.isError, true);
-  });
-});

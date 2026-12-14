@@ -21,17 +21,18 @@ export function registerInviteTools(server: McpServer, { agentRegistry, bridgeSe
       agent: z.string().min(1).describe(`Agent name without @. Available: ${agentNames || "none"}.`),
       note: z.string().min(1).optional().describe("Optional context for the agent, such as what the room is for."),
       task: z.string().min(1).optional().describe("Optional task to create and assign to the invited agent before waking it."),
+      files: z.array(z.string().min(1)).optional().describe("Repository-relative files the task will edit. Refused if another unfinished task already holds any of them."),
       waitForReply: z.boolean().optional().describe("Wait until the agent finishes and return its reply. Defaults to false."),
     }),
-  }, async ({ roomId, agent, note, task, waitForReply = false }, context) => {
+  }, async ({ roomId, agent, note, task, files, waitForReply = false }, context) => {
     if (!agentRegistry.adapters.has(agent)) return errorResult(`Unknown agent "${agent}". Available: ${agentNames || "none"}.`);
     let taskId: string | undefined;
     try {
       await roomManager.getRoomContext(roomId);
       // The relay records membership itself, so a client that blocks join_room still becomes a member.
       await roomManager.joinRoom(roomId, agent);
-      if (task) taskId = (await roomManager.createTask(roomId, task, { assignedTo: agent })).taskId;
-      await roomManager.sendRoomMessage(roomId, `@${agent} you are invited to this room. You are already a member. Call get_room_onboarding with roomId "${roomId}".${taskId ? ` Work task ${taskId}: ${task}. Set its status to in_progress, update_task with progress, then set_task_status to review or done. Use publish_knowledge and publish_decision for anything worth keeping.` : ""}${note ? ` ${note}` : ""}`);
+      if (task) taskId = (await roomManager.createTask(roomId, task, { assignedTo: agent, ...(files ? { files } : {}) })).taskId;
+      await roomManager.sendRoomMessage(roomId, `@${agent} you are invited to this room. You are already a member. Call get_room_context with roomId "${roomId}".${taskId ? ` Work task ${taskId}: ${task}. Set its status to in_progress, update_task with progress, then set_task_status to review or done.` : ""}${note ? ` ${note}` : ""}`);
     } catch (error) {
       return errorResult(error instanceof Error ? error.message : String(error));
     }
@@ -51,7 +52,7 @@ export function registerInviteTools(server: McpServer, { agentRegistry, bridgeSe
         context.mcpReq.signal.removeEventListener("abort", cancelBeforeStart);
         markStarted();
       },
-      message: `You are invited to the shared room "${roomId}". Using the cross-agent-mcp-bridge MCP tools, you are already a member, so call get_room_onboarding with roomId "${roomId}" (participantId "${agent}") and send_room_message with a short hello.${taskId ? ` Work task ${taskId}: ${task}. Call set_task_status with in_progress when you start, update_task with progress, then set_task_status with review or done. Use publish_knowledge and publish_decision for anything worth keeping.` : ""}${note ? ` Context: ${note}` : ""}`,
+      message: `You are invited to the shared room "${roomId}". Using the cross-agent-mcp-bridge MCP tools, you are already a member, so call get_room_context with roomId "${roomId}" and send_room_message with a short hello.${taskId ? ` Work task ${taskId}: ${task}. Call set_task_status with in_progress when you start, update_task with progress, then set_task_status with review or done.` : ""}${note ? ` Context: ${note}` : ""}`,
     });
     const hasStarted = await Promise.race([started.then(() => true), finished.then(() => false)]);
     if (waitForReply || !hasStarted) {
@@ -73,40 +74,6 @@ export function registerInviteTools(server: McpServer, { agentRegistry, bridgeSe
       status: "started",
       next: `@${agent} is working. Its final reply will be posted in the room; check get_room_context${taskId ? ` or list_room_tasks for task ${taskId}` : ""}.`,
     });
-  });
-
-  server.registerTool("list_invitable_agents", {
-    title: "List invitable agents",
-    description: "Lists every registered agent and whether they can be invited to a shared room based on their current room membership status.",
-    inputSchema: z.object({
-      roomId: z.string().min(1),
-    }),
-  }, async ({ roomId }) => {
-    try {
-      await roomManager.getRoomContext(roomId);
-    } catch (error) {
-      return errorResult(error instanceof Error ? error.message : String(error));
-    }
-    const members = await roomManager.listRoomMembers(roomId);
-    const results = agentRegistry.agentInfos.map(({ agentName }) => {
-      const agentMembers = members.filter((member) => member.participantId === agentName);
-      let status: "in_room" | "interrupted" | "disconnected" | "not_in_room";
-      if (agentMembers.some((member) => member.connectionStatus === "connected")) {
-        status = "in_room";
-      } else if (agentMembers.some((member) => member.connectionStatus === "interrupted")) {
-        status = "interrupted";
-      } else if (agentMembers.some((member) => member.connectionStatus === "left")) {
-        status = "disconnected";
-      } else {
-        status = "not_in_room";
-      }
-      return {
-        agent: agentName,
-        status,
-        invitable: status !== "in_room",
-      };
-    });
-    return textResult(results);
   });
 }
 

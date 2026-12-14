@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Readable } from "node:stream";
 import { DEFAULT_MAX_REQUEST_BODY_SIZE, isInitializeRequest, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { AGENT_MODULES } from "../agent-modules.js";
-import { createAgentRegistry } from "../bridge/agent-registry.js";
+import { createAgentRegistry, describeDetectedAgents } from "../bridge/agent-registry.js";
 import { loadBridgeConfig } from "../bridge/bridge-config.js";
 import { EventLogService } from "../bridge/event-log-service.js";
 import { McpSessionRegistry, type McpSession } from "./mcp-session-registry.js";
@@ -164,14 +164,12 @@ export async function runMcpCommand(): Promise<void> {
   };
   process.on("SIGINT", () => { void shutdown(); });
   process.on("SIGTERM", () => { void shutdown(); });
-  for (const { agentName, reason } of agentRegistry.unavailableAgents) {
-    console.error(`Agent @${agentName} unavailable: ${reason}`);
-  }
+  console.error(`Detected agent CLIs:\n${describeDetectedAgents(agentRegistry).join("\n")}`);
 }
 
 const MCP_PORT = 38765;
 const MAX_REQUEST_BODY_BYTES = DEFAULT_MAX_REQUEST_BODY_SIZE;
-// Clients such as IDE agents often disappear without sending DELETE, so unused sessions expire.
+// Clients such as terminal agents often disappear without sending DELETE, so unused sessions expire.
 const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const SESSION_SWEEP_INTERVAL_MS = 60 * 1000;
 const SHUTDOWN_GRACE_MS = 5000;
